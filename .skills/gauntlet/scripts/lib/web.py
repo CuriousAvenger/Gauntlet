@@ -16,7 +16,7 @@ class FetchError(Exception):
 
 
 class _Text(HTMLParser):
-    SKIP = {"script", "style", "noscript", "svg", "nav", "footer", "header", "form"}
+    SKIP = {"script", "style", "noscript", "svg", "nav", "footer", "header", "form", "math"}
     BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "section", "article", "blockquote", "pre", "td"}
 
     def __init__(self):
@@ -29,6 +29,8 @@ class _Text(HTMLParser):
             name = (a.get("name") or "").lower()
             if name.startswith("citation_") and a.get("content") and name not in self.meta:
                 self.meta[name] = a["content"].strip()
+        if tag == "math" and not self._skip:
+            self.parts.append(dict(attrs).get("alttext", ""))  # once, as LaTeX, not twice via MathML
         self._skip += tag in self.SKIP
         self._in_title |= tag == "title"
         if tag in self.BLOCK:
@@ -49,6 +51,8 @@ class _Text(HTMLParser):
 
 def get(url: str, timeout: int = 60) -> tuple[bytes, str]:
     """Raw bytes and content type. Raises FetchError."""
+    if not url.lower().startswith(("http://", "https://")):
+        raise FetchError("only http(s) URLs are fetched; use --text-file for local files")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:

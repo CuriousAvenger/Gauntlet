@@ -17,7 +17,7 @@ from typing import Any
 
 from claim import claims, get_claim, grounding_problems, number_problems, put_claim, quote_problems, save_claims
 from lib.identity import count_works
-from run_test import execute, is_stale
+from run_test import is_stale
 from source import ROOT, Parser, finish, locked, now, sources
 
 LABELS = ("established", "reported", "contested", "tested", "refuted", "untested")
@@ -82,7 +82,7 @@ def unmet(claim: dict[str, Any]) -> dict[str, list[str]]:
         grounding = grounding_problems(claim)
         out["untested"] = grounding
         out["tested"] = common + grounding + test_problems(claim)
-        failed = any(r["pass"] is False for t in claim["tests"] if not is_stale(t) for r in t["runs"])
+        failed = any(r["pass"] is False for t in claim["tests"] for r in t["runs"])
         out["refuted"] = [] if failed else ["no run has reported pass=false"]
         return out
     agree = {q["url"] for q in claim["quotes"] if not q.get("disagrees")}
@@ -99,8 +99,8 @@ def unmet(claim: dict[str, Any]) -> dict[str, list[str]]:
 
 
 def reaudit() -> list[dict[str, str]]:
-    """Re-run tests whose scripts were edited, then move any label no longer earned to the
-    strongest one that is (a tested idea whose test now fails becomes refuted)."""
+    """Move any label no longer earned to the strongest one that is. Edited tests are not
+    re-run: they stop counting as support, but failures they recorded still refute."""
     with locked():
         return _reaudit()
 
@@ -108,9 +108,6 @@ def reaudit() -> list[dict[str, str]]:
 def _reaudit() -> list[dict[str, str]]:
     rows, changes = claims(), []
     for c in rows:
-        for t in c["tests"]:
-            if is_stale(t) and (ROOT / t["script"]).is_file():
-                execute(t)
         if c["label"] == "pending":
             continue
         if (c.get("history") or [{}])[-1].get("label") != c["label"]:  # edited into claims.jsonl by hand

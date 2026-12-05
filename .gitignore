@@ -1,3 +1,4 @@
 __pycache__/
 sources/search_cache/
 .gauntlet.lock
+.DS_Store

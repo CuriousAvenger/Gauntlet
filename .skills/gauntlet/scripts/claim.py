@@ -68,16 +68,21 @@ _CHARS = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "
                         "−": "-", " ": " "})
 
 
-def normalize(text: str) -> str:
+def normalize(text: str, hyphen: str = "") -> str:
     """Case, whitespace, curly quotes, dashes and hyphenated line breaks; never drops words."""
     text = unicodedata.normalize("NFKC", text).translate(_CHARS)
-    text = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", text)
+    text = re.sub(r"(\w)-\s*\n\s*(\w)", rf"\1{hyphen}\2", text)
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
 def quote_in(quote: str, text: str) -> bool:
-    """Word for word after normalising; '...' skips text, and the pieces must appear in order."""
-    hay, pos, found = normalize(text), 0, False
+    """Word for word after normalising; '...' skips text, and the pieces must appear in order.
+    A hyphen at a line break may split a word or be a real hyphen, so both readings are tried."""
+    return any(_in_order(quote, normalize(text, h)) for h in ("", "-"))
+
+
+def _in_order(quote: str, hay: str) -> bool:
+    pos, found = 0, False
     for piece in re.split(r"\.\.\.|…", quote):
         piece = normalize(piece).strip(" .")
         if piece:
