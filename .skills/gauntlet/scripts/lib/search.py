@@ -23,6 +23,10 @@ def _abstract(inverted: dict[str, list[int]] | None) -> str:
     return " ".join(word for _, word in words)
 
 
+def _field(w: dict[str, Any]) -> str:
+    return ((w.get("primary_topic") or {}).get("field") or {}).get("display_name", "")
+
+
 def parse_openalex(data: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for w in data.get("results", []):
@@ -31,18 +35,19 @@ def parse_openalex(data: dict[str, Any]) -> list[dict[str, Any]]:
         url = (w.get("open_access") or {}).get("oa_url") or loc.get("landing_page_url") or (f"https://doi.org/{doi}" if doi else "")
         out.append({"title": w.get("display_name") or w.get("title") or "", "abstract": _abstract(w.get("abstract_inverted_index")),
                     "authors": [a["author"]["display_name"] for a in w.get("authorships", []) if a.get("author")],
-                    "published": str(w.get("publication_year") or ""), "doi": doi, "url": url,
+                    "published": str(w.get("publication_year") or ""), "doi": doi, "url": url, "field": _field(w),
                     "open_access": bool((w.get("open_access") or {}).get("is_oa")),
                     "retracted": bool(w.get("is_retracted"))})
     return out
 
 
-def openalex(query: str, n: int) -> list[dict[str, Any]]:
+def openalex(query: str, n: int, field: str = "") -> list[dict[str, Any]]:
     key = os.environ.get("OPENALEX_API_KEY")
     if not key:
         raise web.FetchError("OpenAlex needs a free API key: set OPENALEX_API_KEY")
-    params = urllib.parse.urlencode({"search": query, "per-page": n, "api_key": key})
-    return parse_openalex(json.loads(web.get(f"{OPENALEX}?{params}")[0]))
+    params = urllib.parse.urlencode({"search": query, "per-page": min(200, n * 10) if field else n, "api_key": key})
+    found = parse_openalex(json.loads(web.get(f"{OPENALEX}?{params}")[0]))
+    return [r for r in found if field.lower() in r["field"].lower()][:n]
 
 
 def work(doi: str) -> dict[str, Any] | None:
@@ -55,19 +60,20 @@ def work(doi: str) -> dict[str, Any] | None:
         w = json.loads(web.get(f"{OPENALEX}/doi:{urllib.parse.quote(doi)}?api_key={key}")[0])
     except (web.FetchError, ValueError):
         return None
-    return {"retracted": bool(w.get("is_retracted")), "open_copy": (w.get("open_access") or {}).get("oa_url") or ""}
+    return {"retracted": bool(w.get("is_retracted")), "open_copy": (w.get("open_access") or {}).get("oa_url") or "",
+            "field": _field(w)}
 
 
-def search(query: str, n: int, where: str, cache: Path) -> dict[str, Any]:
+def search(query: str, n: int, where: str, cache: Path, field: str = "") -> dict[str, Any]:
     """{"results": [...], "unavailable": {service: reason}}, from cache when possible."""
-    path = cache / (hashlib.sha256(f"{where}|{n}|{query}".encode()).hexdigest()[:20] + ".json")
+    path = cache / (hashlib.sha256(f"{where}|{n}|{query}|{field}".encode()).hexdigest()[:20] + ".json")
     if path.exists():
         return json.loads(path.read_text())
     results, unavailable = [], {}
     for name, fn in (("arxiv", arxiv.search), ("openalex", openalex)):
         if where in (name, "all"):
             try:
-                results += [{"from": name, **r} for r in fn(query, n)]
+                results += [{"from": name, **r} for r in fn(query, n, field)]
             except (web.FetchError, ValueError) as e:
                 unavailable[name] = str(e)
     out = {"results": results, "unavailable": unavailable}

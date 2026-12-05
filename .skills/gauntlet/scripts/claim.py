@@ -7,6 +7,9 @@
                         "difference": "what this idea adds beyond that prior work",
                         "lens": "the field or angle it came from", "parents": ["I2"], "generation": 1,
                         "distinct_from": {"I4": "how it differs, if Gauntlet says it is similar"}}
+  bridge:              an idea plus {"bridges": "Q3", "quotes": [{"url": "...", "quote": "the question's
+                        side of the problem, from its own field"}]}; prior_work then quotes the
+                        method from another field, and difference says why the two match
   more evidence:       {"add_to": "C3", "quotes": [...]}   or   {"add_to": "I3", "prior_work": [...], "difference": "..."}
 
   claim.py <<'EOF'
@@ -22,6 +25,9 @@ word for word and the difference is stated. Near-duplicates of existing ideas ar
 similar ones need "distinct_from". The reply lists the closest passages in the sources
 already read, to help find the prior work.
 
+A bridge carries a method from one field to a question (question.py) in another. It is
+grounded only if both sides are quoted from sources whose recorded fields differ.
+
 This file also owns claims.jsonl and the quote and number checks.
 """
 from __future__ import annotations
@@ -34,6 +40,7 @@ import unicodedata
 from typing import Any
 
 from lib.similarity import closest, passages, similarity
+from question import questions
 from source import ROOT, fail, finish, locked, now, sha256, source_text, sources, write_file
 
 CLAIMS = ROOT / "claims.jsonl"
@@ -140,6 +147,12 @@ def number_problems(claim: dict[str, Any]) -> list[str]:
             if not (places == 0 and 1900 <= v <= 2100) and not any(round(k, places) == round(v, places) for k in known)]
 
 
+def bridge_fields(idea: dict[str, Any], index: dict[str, Any]) -> tuple[set[str], set[str]]:
+    """Fields of the sources quoted for the question's side and for the borrowed method."""
+    home, away = ({index.get(q["url"], {}).get("field", "") for q in idea.get(k, [])} for k in ("quotes", "prior_work"))
+    return home, away
+
+
 def grounding_problems(idea: dict[str, Any]) -> list[str]:
     """An idea is grounded when its closest prior work is quoted word for word and the
     difference from it is stated. Novelty is argued from evidence, never asserted."""
@@ -148,7 +161,14 @@ def grounding_problems(idea: dict[str, Any]) -> list[str]:
         problems.append("quote the closest prior work (prior_work), even if it only partly overlaps")
     if not idea.get("difference", "").strip():
         problems.append("state what the idea adds beyond its prior work (difference)")
-    return problems + quote_problems({"quotes": [], "prior_work": idea.get("prior_work", [])})
+    if idea.get("bridges"):
+        home, away = bridge_fields(idea, sources())
+        if not home or not away or "" in home | away:
+            problems.append("a bridge quotes the question's field (quotes) and the other field (prior_work), "
+                            "from sources with a recorded field (source.py URL --field F)")
+        elif home & away:
+            problems.append(f"both sides of the bridge come from {sorted(home & away)}; quote the method from another field")
+    return problems + quote_problems({"quotes": idea.get("quotes", []), "prior_work": idea.get("prior_work", [])})
 
 
 def closest_in_sources(text: str, k: int = 3) -> list[dict[str, Any]]:
@@ -226,11 +246,13 @@ def main() -> None:
             missing = [p for p in req.get("parents", []) if p not in known]
             if missing:
                 fail(f"unknown parents: {missing}")
+            if req.get("bridges") and req["bridges"] not in [q["id"] for q in questions()]:
+                fail(f"no question {req['bridges']} (see question.py tree)")
             claim = {"id": new_id("I"), "statement": statement, "quotes": quotes, "prior_work": prior,
                      "difference": req.get("difference", "").strip(), "settling_test": req["settling_test"].strip(),
                      "lens": req.get("lens", ""), "parents": req.get("parents", []),
                      "generation": int(req.get("generation", 1)), "distinct_from": distinct,
-                     "tests": [], "label": "pending"}
+                     **({"bridges": req["bridges"]} if req.get("bridges") else {}), "tests": [], "label": "pending"}
         elif quotes:
             claim = {"id": new_id("C"), "statement": req.get("statement", "").strip(), "quotes": quotes,
                      "tests": [], "label": "pending"}

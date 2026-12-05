@@ -30,6 +30,9 @@ mechanism, scope or evaluation), **combine** two winners from different clusters
 **learn from failure**: read why a refuted idea broke (its test logs in `runs/`) and
 propose the version that would survive. List the ideas you built on in `parents`.
 
+To build on a bridge, keep its `bridges` question and both quotes, and change how the
+borrowed method is applied.
+
 ## Recording an idea
 
 1. Write the idea in one sentence, specific enough that a test could fail it.

@@ -30,7 +30,8 @@ def parse_feed(xml: bytes) -> list[dict[str, Any]]:
         out.append({"id": found[0], "version": found[1], "title": text("a:title"), "abstract": text("a:summary"),
                     "authors": [a.findtext("a:name", "", NS) for a in e.findall("a:author", NS)],
                     "published": text("a:published")[:10], "doi": text("x:doi"), "comment": text("x:comment"),
-                    "journal_ref": text("x:journal_ref"), "url": f"https://arxiv.org/abs/{found[0]}{found[1]}"})
+                    "journal_ref": text("x:journal_ref"),
+                    "field": getattr(e.find("x:primary_category", NS), "attrib", {}).get("term", ""), "url": f"https://arxiv.org/abs/{found[0]}{found[1]}"})
     return out
 
 
@@ -41,8 +42,8 @@ def metadata(paper: str) -> dict[str, Any]:
     return entries[0]
 
 
-def search(query: str, n: int = 10) -> list[dict[str, Any]]:
-    params = urllib.parse.urlencode({"search_query": f"all:{query}", "max_results": n, "sortBy": "relevance"})
+def search(query: str, n: int = 10, field: str = "") -> list[dict[str, Any]]:
+    params = urllib.parse.urlencode({"search_query": f"cat:{field} AND all:{query}" if field else f"all:{query}", "max_results": n, "sortBy": "relevance"})
     return parse_feed(web.get(f"{API}?{params}")[0])
 
 

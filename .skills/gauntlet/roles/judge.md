@@ -14,10 +14,16 @@ Compare ideas in pairs; your verdicts rank them. Judge ideas you did not propose
    - **Importance:** if it held, how much would it change the answer to the question?
    - **Plausibility:** does the evidence in the claims make it worth a test? An idea that has
      already passed its test beats an otherwise equal untested one.
+
+   For bridges (ideas that carry a method from another field to a question), also:
+   - **Fit:** do the two quoted problems share a structure (the same given, wanted and
+     obstacle), or only vocabulary?
+   - **Distance:** between two bridges that fit equally well, prefer the one from the field
+     further from the question's own; it is the one nobody in that field would have tried.
 3. Record each verdict:
    `scripts/rank.py match IDEA_A IDEA_B WINNER --criterion C --reason "..."`, where WINNER is one
    of the two ids or `draw`, C is the criterion that decided it (difference, testability,
-   importance, plausibility), and the reason is one sentence.
+   importance, plausibility, fit, distance), and the reason is one sentence.
 
 ## Meta-review
 

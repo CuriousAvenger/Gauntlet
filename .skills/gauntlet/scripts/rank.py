@@ -5,14 +5,17 @@
   rank.py match IDEA_A IDEA_B WINNER --criterion C --reason "..."
                                                 record a verdict (WINNER: IDEA_A, IDEA_B or draw;
                                                 C: the deciding criterion, one of difference,
-                                                testability, importance, plausibility)
+                                                testability, importance, plausibility, and for
+                                                bridges fit, distance)
   rank.py top [--k 5]                           the leaderboard, clusters of similar ideas, and the
                                                 diverse top: the best idea of each cluster, the ones
                                                 to test or evolve next
   rank.py review [--generation N]               what the verdicts rewarded and why, for the
-                                                meta-review that guides the next generation
+                                                meta-review that guides the next generation, and
+                                                how often the judges' winner was the idea that
+                                                later passed its test
 
-Only grounded ideas take part (untested or tested). Scores are Elo ratings recomputed from
+Only grounded ideas take part (untested, tested or proved). Scores are Elo ratings recomputed from
 every recorded verdict in tournament.jsonl, so a verdict can never be quietly edited away.
 """
 from __future__ import annotations
@@ -21,18 +24,18 @@ import json
 import random
 from typing import Any
 
-from claim import claims
+from claim import bridge_fields, claims
 from lib.similarity import similarity
-from source import ROOT, Parser, fail, finish, locked
+from source import ROOT, Parser, fail, finish, locked, sources
 
 TOURNAMENT = ROOT / "tournament.jsonl"
 START, K = 1200.0, 32.0
 CLUSTER = 0.35  # ideas at least this similar to a cluster's best idea join that cluster
-CRITERIA = ("difference", "testability", "importance", "plausibility")
+CRITERIA = ("difference", "testability", "importance", "plausibility", "fit", "distance")
 
 
 def eligible() -> dict[str, dict[str, Any]]:
-    return {c["id"]: c for c in claims() if "settling_test" in c and c["label"] in ("untested", "tested")}
+    return {c["id"]: c for c in claims() if "settling_test" in c and c["label"] in ("untested", "tested", "proved")}
 
 
 def matches() -> list[dict[str, Any]]:
@@ -53,14 +56,22 @@ def ratings() -> tuple[dict[str, float], dict[str, int]]:
     return elo, played
 
 
+def _alike(a: dict[str, Any], b: dict[str, Any], index: dict[str, Any]) -> bool:
+    """Bridges cluster by question and borrowed field, other ideas by wording."""
+    if a.get("bridges") and b.get("bridges"):
+        return a["bridges"] == b["bridges"] and bridge_fields(a, index)[1] == bridge_fields(b, index)[1]
+    return similarity(a["statement"], b["statement"]) >= CLUSTER
+
+
 def leaderboard() -> list[dict[str, Any]]:
     """Ideas best first, each assigned to a cluster led by the best idea it resembles."""
     elo, played = ratings()
+    index = sources()
     ideas = sorted(eligible().values(), key=lambda c: -elo.get(c["id"], START))
     leaders: list[dict[str, Any]] = []
     rows = []
     for c in ideas:
-        cluster = next((l["id"] for l in leaders if similarity(c["statement"], l["statement"]) >= CLUSTER), None)
+        cluster = next((l["id"] for l in leaders if _alike(c, l, index)), None)
         if cluster is None:
             leaders.append(c)
             cluster = c["id"]
@@ -112,17 +123,24 @@ def review(generation: int | None = None) -> dict[str, Any]:
         record.setdefault(m["winner"], {"won": 0, "lost": 0})["won"] += 1
         record.setdefault(loser, {"won": 0, "lost": 0})["lost"] += 1
     tested = [{"id": c["id"], "label": c["label"], "statement": c["statement"]}
-              for c in every.values() if c["label"] in ("tested", "refuted")]
+              for c in every.values() if c["label"] in ("tested", "proved", "refuted")]
+    label = {i: "refuted" if c["label"] == "refuted" else "passed" if c["label"] in ("tested", "proved") else ""
+             for i, c in every.items()}
+    decided = [m for m in picked if m["winner"] != "draw" and {label.get(m["a"]), label.get(m["b"])} == {"passed", "refuted"}]
     return {"verdicts": len(picked), "deciding_criteria": {c: len(v) for c, v in by_criterion.items()},
             "by_criterion": {c: v[-10:] for c, v in by_criterion.items() if v},
             "records": {i: {**r, "elo": round(elo.get(i, START))} for i, r in record.items()},
-            "test_outcomes": tested}
+            "test_outcomes": tested,
+            "judge_check": {"verdicts_between_a_passed_and_a_refuted_idea": len(decided),
+                            "judges_chose_the_one_that_passed": sum(label[m["winner"]] == "passed" for m in decided)}}
 
 
 def _brief(c: dict[str, Any]) -> dict[str, Any]:
     return {"id": c["id"], "statement": c["statement"], "difference": c.get("difference", ""),
             "closest_prior_work": [f"{q['source']}: \"{q['quote']}\"" for q in c.get("prior_work", [])],
-            "settling_test": c["settling_test"], "label": c["label"]}
+            "settling_test": c["settling_test"], "label": c["label"],
+            **({"bridges": c["bridges"], "question_side": [f"{q['source']}: \"{q['quote']}\"" for q in c["quotes"]]}
+               if c.get("bridges") else {})}
 
 
 def main() -> None:

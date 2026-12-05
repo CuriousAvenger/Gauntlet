@@ -17,3 +17,16 @@ Find out whether one idea holds. Don't try to make it pass.
 **As a replicator** you get the idea, the settling test, the test id and the headline
 names, not the original code. Write your own script and run it with role `replication`
 and `--replicates TEST_ID`.
+
+## A formal proof: the last step, rarely
+
+Use Lean only when the idea is already labelled tested and you are certain that no further
+test can decide whether it is true (for example, the claim is about all sizes and tests
+reach only small ones). Then:
+
+1. One agent writes the theorem in Lean with its proof left as `sorry`, and freezes it:
+   `scripts/run_test.py ID statement FILE.lean --why "why tests cannot decide it"`.
+2. A referee approves that the statement says what the idea says.
+3. A different agent proves it: `scripts/run_test.py ID proof FILE.lean`. The file must
+   contain the approved statement unchanged. A proof Lean rejects is an error to fix, not a
+   refutation; never change the statement to make a proof go through.

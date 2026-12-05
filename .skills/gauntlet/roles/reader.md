@@ -13,4 +13,7 @@ don't judge or label.
    anything listed under `fix`.
 4. If `claims.jsonl` already has the claim, add your quote with `add_to`, and set
    `"disagrees": true` if your source contradicts it.
-5. Stop at your source count, or earlier if what remains is off-topic. Report your claim ids.
+5. Give every source you keep a card, so other problems can find it:
+   `scripts/source.py URL --card "given …; wanted …; blocked by …; method …"`, with no field's
+   jargon (and `--field F` if Gauntlet reports no field).
+6. Stop at your source count, or earlier if what remains is off-topic. Report your claim ids.

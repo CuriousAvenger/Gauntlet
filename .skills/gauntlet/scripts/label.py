@@ -6,7 +6,8 @@
 Claims from sources: established (2+ independent sources agree), reported (one source),
 contested (quotes on both sides). Ideas: untested (grounded: closest prior work quoted and
 the difference stated), tested (also passed on held-out seeds and an independent replication
-agrees), refuted (a run failed).
+agrees), refuted (a run failed), proved (tested, and Lean accepted a proof of a formal
+statement a referee approved; see run_test.py).
 
 This file also owns the label rules and the re-audit that report.py runs.
 """
@@ -18,11 +19,11 @@ from typing import Any
 from claim import claims, get_claim, grounding_problems, number_problems, put_claim, quote_problems, save_claims
 from lib.identity import count_works
 from run_test import is_stale
-from source import ROOT, Parser, finish, locked, now, sources
+from source import ROOT, Parser, finish, locked, now, sha256, sources
 
-LABELS = ("established", "reported", "contested", "tested", "refuted", "untested")
+LABELS = ("established", "reported", "contested", "tested", "proved", "refuted", "untested")
 NAMES = {"established": "Established", "reported": "Reported", "contested": "Contested",
-         "tested": "New idea: tested", "refuted": "New idea: refuted", "untested": "New idea: untested",
+         "tested": "New idea: tested", "proved": "New idea: proved", "refuted": "New idea: refuted", "untested": "New idea: untested",
          "pending": "Pending"}
 REPLICATION_TOL = 0.10
 
@@ -73,6 +74,16 @@ def test_problems(idea: dict[str, Any]) -> list[str]:
     return problems
 
 
+def proof_problems(idea: dict[str, Any]) -> list[str]:
+    formal = idea.get("formal") or {}
+    path = ROOT / formal.get("statement", "-")
+    if not formal.get("approved") or not path.is_file() or sha256(path) != formal["sha256"]:
+        return ["no formal statement that a referee approved and nobody edited since"]
+    done = any(t["role"] == "proof" and t.get("statement") == formal["sha256"] and not is_stale(t) and t["runs"][0]["pass"]
+               for t in idea["tests"])
+    return [] if done else ["Lean has not accepted a proof of the approved statement"]
+
+
 def unmet(claim: dict[str, Any]) -> dict[str, list[str]]:
     """For every label, what the claim is missing (an empty list means it earns the label)."""
     is_idea = "settling_test" in claim
@@ -82,6 +93,7 @@ def unmet(claim: dict[str, Any]) -> dict[str, list[str]]:
         grounding = grounding_problems(claim)
         out["untested"] = grounding
         out["tested"] = common + grounding + test_problems(claim)
+        out["proved"] = out["tested"] + proof_problems(claim)
         failed = any(r["pass"] is False for t in claim["tests"] for r in t["runs"])
         out["refuted"] = [] if failed else ["no run has reported pass=false"]
         return out
@@ -116,8 +128,8 @@ def _reaudit() -> list[dict[str, str]]:
             c["label"] = "pending"
             continue
         missing = unmet(c)
-        if missing[c["label"]] or (c["label"] == "tested" and not missing["refuted"]):
-            order = ("refuted", "tested", "untested") if "settling_test" in c else ("established", "contested", "reported")
+        if missing[c["label"]] or (c["label"] in ("tested", "proved") and not missing["refuted"]):
+            order = ("refuted", "proved", "tested", "untested") if "settling_test" in c else ("established", "contested", "reported")
             new = next((label for label in order if not missing[label]), "pending")
             why = "; ".join(missing[c["label"]][:2]) or "a test now fails"
             changes.append({"id": c["id"], "from": c["label"], "to": new, "why": why})

@@ -7,10 +7,14 @@ checked word for word against this copy.
   source.py URL --find REGEX       matching lines, to copy quotes word for word
   source.py URL --text-file F      save text you read yourself, for a page Gauntlet cannot fetch
                 [--title T]        (give the paper's title, so duplicates can be recognised)
+  source.py URL --field F          the source's field, when Gauntlet could not find it itself
+  source.py URL --card "..."       the problem the source solves, with no field's jargon: what is
+                                   given, what is wanted, what blocks it, and the method in a clause
 
 arXiv links are read through the arXiv API and pinned to one version (an unversioned link
 is pinned to the current version). Each source records its identity (arXiv id, DOI), so a
-preprint and its journal version count as one work.
+preprint and its journal version count as one work, and its field (arXiv category or
+OpenAlex field), so a bridge between fields can be checked.
 
 This file also owns the research folder's location and the JSON output the other scripts use.
 """
@@ -114,18 +118,24 @@ def _read(url: str) -> tuple[str, str, dict[str, Any]]:
     found = identity.arxiv_id(url)
     if found:
         text, meta = arxiv.read(*found)
-        extra = {k: meta[k] for k in ("authors", "published", "version", "text_from", "withdrawn", "journal_ref")}
+        extra = {k: meta[k] for k in ("authors", "published", "version", "text_from", "withdrawn", "journal_ref", "field")}
         extra.update(pinned=meta["url"], meta={"citation_arxiv_id": found[0], "citation_doi": meta["doi"]})
         return text, meta["title"], extra
     text, title, meta = web.page(url)
     return text, title, {"meta": meta}
 
 
-def save(url: str, page_text: str | None, title: str | None = None) -> dict[str, Any]:
+def save(url: str, page_text: str | None, title: str | None = None, field: str = "", card: str = "") -> dict[str, Any]:
     """Saved copy of `url`, fetching it on first use; failures are recorded as unreadable.
     The fetch happens outside the lock; only the bookkeeping holds it."""
     src = sources().get(url)
     if src and src["status"] == "read":
+        new = {k: v for k, v in (("field", "" if src.get("field") else field), ("card", card)) if v}
+        if new:
+            with locked():
+                index = sources()
+                src = index[url] = {**index[url], **new}
+                write_file(INDEX, json.dumps(index, indent=1))
         return src
     if src and page_text is None:
         fail(f"unreadable, so it cannot be cited: {src['reason']}. If you can read it, use --text-file.", 1)
@@ -143,8 +153,10 @@ def save(url: str, page_text: str | None, title: str | None = None) -> dict[str,
                 pass
     if text is not None:
         doi = doi or extra.get("meta", {}).get("citation_doi", "")
-        if (search.work(doi) or {}).get("retracted"):
+        work = search.work(doi) or {}
+        if work.get("retracted"):
             extra["retracted"] = True
+        extra["field"] = extra.get("field") or work.get("field") or field
     with locked():
         index = sources()
         src = index.get(url)
@@ -160,7 +172,7 @@ def save(url: str, page_text: str | None, title: str | None = None) -> dict[str,
         meta = extra.pop("meta", {})
         row = {"id": sid, "url": url, "title": title or fetched_title or url, "status": "read",
                "file": f"sources/{sid}.txt", "sha256": sha256(path), "ids": identity.keys(url, meta),
-               "supplied_by_agent": page_text is not None, **extra}
+               "supplied_by_agent": page_text is not None, **extra, **({"card": card} if card else {})}
         same = [s["id"] for s in index.values() if s["status"] == "read" and identity.same_work(row, s)]
         if same:
             row["same_work_as"] = same
@@ -176,11 +188,13 @@ if __name__ == "__main__":
     p.add_argument("--find")
     p.add_argument("--text-file")
     p.add_argument("--title")
+    p.add_argument("--field", default="")
+    p.add_argument("--card", default="")
     a = p.parse_args()
-    src = save(a.url, open(a.text_file, encoding="utf-8").read() if a.text_file else None, a.title)
+    src = save(a.url, open(a.text_file, encoding="utf-8").read() if a.text_file else None, a.title, a.field, a.card.strip())
     text = source_text(src)
     out = {"source": src["id"], "title": src["title"], "chars": len(text)}
-    for key in ("pinned", "text_from", "open_copy", "same_work_as"):
+    for key in ("field", "card", "pinned", "text_from", "open_copy", "same_work_as"):
         if src.get(key):
             out[key] = src[key]
     if src.get("withdrawn") or src.get("retracted"):

@@ -12,12 +12,25 @@ The script takes --seed N and ends by printing:
 Each run is limited (on Linux and macOS) to 120 s of CPU, $GAUNTLET_TEST_MEMORY_MB of memory
 (default 4096) and 512 MB per file written. These limits stop runaway scripts; they are
 not a security sandbox, and network access is left open for tests that download data.
+
+A formal proof is the last step, for an idea already labelled tested whose truth the tests
+cannot decide:
+
+  run_test.py IDEA_ID statement FILE.lean --why "why tests cannot decide it"
+                                    freeze the theorem, its proof left as `sorry`
+  run_test.py IDEA_ID approve --why "why the statement says what the idea says"
+                                    a referee who did not write the statement approves it
+  run_test.py IDEA_ID proof FILE.lean
+                                    someone who did not write the statement proves it: the file
+                                    must contain the approved statement unchanged, and Lean
+                                    ($GAUNTLET_LEAN, default "lean") must accept it with no sorry
 """
 from __future__ import annotations
 
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -25,13 +38,15 @@ from pathlib import Path
 from typing import Any
 
 from claim import claims, get_claim, put_claim
-from source import ROOT, Parser, fail, finish, locked, sha256, write_file
+from source import ROOT, Parser, fail, finish, locked, now, sha256, write_file
 
 MAX_TESTS = int(os.environ.get("GAUNTLET_MAX_TESTS", "60"))  # caps exploration cost
 HELD_OUT_SEEDS = 3
 TIMEOUT_S = 120
 MEMORY_MB = int(os.environ.get("GAUNTLET_TEST_MEMORY_MB", "4096"))
 FILE_MB = 512
+LEAN = os.environ.get("GAUNTLET_LEAN", "lean").split()
+LEAN_TIMEOUT_S = 600
 
 
 def _limits() -> None:
@@ -85,20 +100,83 @@ def execute(test: dict[str, Any]) -> dict[str, Any]:
     return test
 
 
+def _formal(a: Any) -> None:
+    """The statement, approve and proof steps of a formal proof."""
+    with locked():
+        idea = get_claim(a.idea)
+        formal = idea.get("formal")
+        text = Path(a.script).read_text(encoding="utf-8") if a.script else ""
+        if a.role != "proof" and not a.why.strip():
+            fail("give --why")
+        if a.role == "statement":
+            if idea["label"] != "tested":
+                fail("a formal proof is the last step: the idea must first be labelled tested", 1)
+            if "sorry" not in text:
+                fail("the statement file states the theorem and leaves its proof as `sorry`")
+            path = f"runs/{a.idea}-statement.lean"
+            write_file(ROOT / path, text)
+            idea["formal"] = {"statement": path, "sha256": sha256(ROOT / path), "why": a.why.strip(), "approved": ""}
+            put_claim(idea)
+            finish({"statement": path, "next": "a referee approves it: run_test.py ID approve --why ..."})
+        if not formal or sha256(ROOT / formal["statement"]) != formal["sha256"]:
+            fail("no frozen statement (run_test.py ID statement FILE.lean), or it was edited", 1)
+        if a.role == "approve":
+            formal.update(approved=a.why.strip(), approved_at=now())
+            put_claim(idea)
+            finish({"approved": formal["statement"]})
+        if not formal["approved"]:
+            fail("the statement has not been approved by a referee", 1)
+        squash = lambda s: re.sub(r"\s+", " ", re.sub(r"/-.*?-/|--[^\n]*", "", s, flags=re.S)).strip()
+        parts = (ROOT / formal["statement"]).read_text(encoding="utf-8").split("sorry")
+        added = re.fullmatch("(.+?)".join(re.escape(squash(part)) for part in parts), squash(text), re.S)
+        if not added:
+            fail("the proof file must be the approved statement with only each `sorry` replaced", 1)
+        banned = re.search(r"\b(sorry|admit|axiom|unsafe|native_decide|opaque|implemented_by|extern|run_cmd|run_tac|run_elab"
+                           r"|run_meta|set_option|initialize|builtin_initialize|elab|macro|syntax|import|elab_rules|macro_rules|notation"
+                           r"|infix|infixl|infixr|prefix|postfix|declare_syntax_cat|attribute|instance|def|abbrev)\b|(^|\s)#\w+",
+                           " ".join(added.groups()))
+        if banned:
+            fail(f"the proof may not use `{banned.group(0).strip()}`", 1)
+        n = len(idea["tests"]) + 1
+        while (ROOT / "runs" / f"{a.idea}-T{n}.lean").exists():
+            n += 1
+        test_id = f"{a.idea}-T{n}"
+        write_file(ROOT / "runs" / f"{test_id}.lean", text)
+    try:
+        proc = subprocess.run(LEAN + [str(ROOT / "runs" / f"{test_id}.lean")], cwd=ROOT, capture_output=True,
+                              text=True, timeout=LEAN_TIMEOUT_S)
+        output, ok = proc.stdout + proc.stderr, proc.returncode == 0 and "sorry" not in proc.stdout + proc.stderr
+    except (subprocess.TimeoutExpired, OSError) as e:
+        output, ok = str(e), False
+    write_file(ROOT / "runs" / f"{test_id}.log", output)
+    # a proof Lean rejects is an error, not a refutation: pass is None, never False
+    test = {"id": test_id, "role": "proof", "script": f"runs/{test_id}.lean", "sha256": sha256(ROOT / "runs" / f"{test_id}.lean"),
+            "statement": formal["sha256"], "seeds": [], "replicates": None,
+            "runs": [{"seed": 0, "held_out": False, "log": f"runs/{test_id}.log", "pass": True if ok else None, "headline": {}}]}
+    with locked():
+        idea = get_claim(a.idea)
+        idea["tests"].append(test)
+        put_claim(idea)
+    finish({"test": test_id, "accepted_by_lean": ok, **({} if ok else {"error_log": output[-1500:]})})
+
+
 def main() -> None:
     p = Parser(__doc__)
     p.add_argument("idea")
-    p.add_argument("role", choices=("support", "replication", "counterexample"))
-    p.add_argument("script")
+    p.add_argument("role", choices=("support", "replication", "counterexample", "statement", "approve", "proof"))
+    p.add_argument("script", nargs="?")
     p.add_argument("--seeds", default="0")
     p.add_argument("--replicates")
+    p.add_argument("--why", default="")
     a = p.parse_args()
 
     idea = get_claim(a.idea)
     if "settling_test" not in idea:
         fail(f"{a.idea} is a claim from sources; tests are for ideas")
-    if not Path(a.script).is_file():
+    if not (a.role == "approve" or a.script and Path(a.script).is_file()):
         fail(f"no such script: {a.script}")
+    if a.role in ("statement", "approve", "proof"):
+        _formal(a)
     if a.role == "replication" and not any(t["id"] == a.replicates and t["role"] == "support" for t in idea["tests"]):
         fail(f"--replicates must name a support test of {a.idea}: "
              f"{[t['id'] for t in idea['tests'] if t['role'] == 'support']}")

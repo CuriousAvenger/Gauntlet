@@ -13,7 +13,9 @@ from __future__ import annotations
 import re
 
 from claim import claims
+from graph import sync
 from label import NAMES, reaudit
+from question import questions
 from rank import diverse_top, ratings
 from source import ROOT, Parser, fail, finish, sources, write_file
 
@@ -21,6 +23,7 @@ FRONTIER = 5
 CITE = re.compile(r"\[((?:[CI]\d+)(?:\s*,\s*[CI]\d+)*)\]")
 MEANINGS = {"established": "Independent sources agree", "reported": "One source says so",
             "contested": "Sources disagree", "tested": "Proposed here, passed a test",
+            "proved": "Proposed here, passed a test and a machine-checked proof",
             "refuted": "Proposed here, failed a test", "untested": "Proposed here, not tested"}
 
 
@@ -76,8 +79,18 @@ def render(title, answer, rows, changes, high_stakes, problems):
     out += section("Findings", ("established", "reported", "contested"),
                    lambda c: f" _({', '.join(q['source'] for q in c['quotes'])})_")
     elo, _ = ratings()
-    out += section("New ideas", ("tested", "refuted", "untested"),
+    out += section("New ideas", ("proved", "tested", "refuted", "untested"),
                    lambda c: f" _(Elo {round(elo[c['id']])})_" if c["id"] in elo else "")
+
+    asked = questions()
+    if asked:
+        out += ["## Questions", "", "How the question was broken down and restated. A bridge is an idea that "
+                "carries a method from another field.", ""]
+        for q in asked:
+            via = f"{q['move']} of {', '.join(q['parents'])}" if q["parents"] else "root"
+            out.append(f"- **{q['id']}** ({via}; {q['field']}) {q['statement']} _Without jargon: {q['neutral']}_")
+            out += [f"  - {c['id']} · {NAMES[c['label']]}: {c['statement']}" for c in rows if c.get("bridges") == q["id"] and c["label"] != "pending"]
+        out.append("")
 
     frontier = [by_id[r["id"]] for r in diverse_top(FRONTIER) if r["label"] == "untested"]
     out += ["## Frontier", "", "The strongest untested ideas, one per cluster of similar ideas, with the closest "
@@ -138,6 +151,7 @@ def main() -> None:
     if problems and not a.draft:
         finish({"refused": "report not written", "fix": problems}, 1)
     write_file(ROOT / "report.md", render(title, answer, rows, changes, a.high_stakes, problems))
+    sync()
     finish({"report": str(ROOT / "report.md"), **({"draft_problems": problems} if problems else {})})
 
 

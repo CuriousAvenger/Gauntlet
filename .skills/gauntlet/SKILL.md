@@ -15,16 +15,20 @@ labels the evidence has not earned.
 
 Run them with `python3 .skills/gauntlet/scripts/<script>` from the research folder (the
 folder containing `AGENTS.md`). Each prints JSON. Records are plain files in that folder
-that you can read directly: `claims.jsonl`, `sources/`, `runs/`, `tournament.jsonl`, and later
+that you can read directly: `questions.jsonl`, `claims.jsonl`, `sources/`, `runs/`, `tournament.jsonl`, and later
 `report.md`.
 
 | Script | Use it to |
 |---|---|
-| `search.py "QUERY"` | Search arXiv (and OpenAlex, if `OPENALEX_API_KEY` is set) beyond the sources already read |
-| `source.py URL [--find REGEX]` | Read a source. Gauntlet fetches it and keeps an exact copy (arXiv papers pinned to one version); quote from this text, not from your own web tools, which may summarise |
-| `claim.py` (JSON on stdin) | Record a claim with quotes, or an idea with its closest prior work and the test that would settle it |
+| `search.py "QUERY" [--field F]` | Search arXiv (and OpenAlex, if `OPENALEX_API_KEY` is set) beyond the sources already read, in one field if asked |
+| `source.py URL [--find REGEX] [--card "..."]` | Read a source, and give it a jargon-free card. Gauntlet fetches it and keeps an exact copy (arXiv papers pinned to one version); quote from this text, not from your own web tools, which may summarise |
+| `question.py` (JSON on stdin) / `tree` | Record a question with its jargon-free form and the move that produced it; list the questions with their scores and bridges |
+| `scout.py rate` / `pick` / `miss` / `score` | Rate which fields are worth searching for a question, pick the ones to search, record a search that found nothing, and check the ratings against outcomes |
+| `graph.py show` / `similar` / `fields` / `link` | Read the knowledge graph built from every folder's records: similar questions and source cards, which fields answered similar questions, and free-form links |
+| `claim.py` (JSON on stdin) | Record a claim with quotes, an idea with its closest prior work and the test that would settle it, or a bridge that carries a method from another field to a question |
 | `rank.py pairs` / `match` / `top` / `review` | Get pairs of ideas to compare, record verdicts, see the leaderboard and the diverse top, and review what the verdicts rewarded |
-| `run_test.py IDEA ROLE SCRIPT` | Have Gauntlet run a test script on your seeds and on held-out seeds |
+| `run_test.py IDEA ROLE SCRIPT` | Have Gauntlet run a test script on your seeds and on held-out seeds; as the last step, check a Lean proof |
+| `benchmark.py list` / `score CASE` | Measure whether known transfers between fields are rediscovered |
 | `label.py ID LABEL --reason "..."` | Give a claim a label, recording why; refused, with what is missing, unless earned |
 | `report.py --answer FILE` | Re-check everything and write `report.md` |
 
@@ -40,6 +44,14 @@ subagents: they lock the records while writing. In the role files, `scripts/` me
 2. **Read** (role: `roles/reader.md`). Split the sub-questions among readers, ~5 sources each.
 3. **Map** (role: `roles/synthesizer.md`). What sources agree on, where they disagree, what is open.
 4. **Explore**, one generation at a time:
+   0. *Ask* (roles: `roles/decomposer.md`, `roles/scout.md`, `roles/translator.md`). A
+      decomposer breaks the question into parts and restates each without jargon; later
+      generations mutate the best-scoring questions. Two or three scouts rate which fields
+      are worth searching for each question, from intuition and the graph's record. Then
+      give each translator one question and one field from `scout.py pick` (always include
+      its `explore` field): it searches that field in its own vocabulary and records
+      bridges, methods the field already has for the same problem, or a miss. Bridges are
+      ideas: they are compared and tested below.
    1. *Diverge or evolve* (role: `roles/ideator.md`). Pick distinct **lenses**: fields or
       angles that bear on the question from different directions (for a readout-cost
       question: statistics, signal processing, numerical linear algebra, hardware). Give
@@ -48,7 +60,10 @@ subagents: they lock the records while writing. In the role files, `scripts/` me
       `rank.py pairs` until every idea has been compared about three times. Then one judge
       writes the meta-review, `meta_review.md`: what kept winning and losing, and why. The next
       generation's ideators read it.
-   3. *Test* (roles: `roles/prover.md`, `roles/breaker.md`). Take the diverse top from
+   3. *Test* (roles: `roles/prover.md`, `roles/breaker.md`). Compare before testing:
+      `rank.py review` checks the judges against the test outcomes, which it can only do
+      for verdicts recorded first. Skip the comparisons only for an idea whose test costs
+      less than judging it. Take the diverse top from
       `rank.py top`: the best idea of each cluster, not the top few of one cluster. For each,
       a prover and a breaker work independently, and a second prover replicates any passing
       test from the idea alone, without seeing the first prover's code. Refuted ideas stay
@@ -56,6 +71,8 @@ subagents: they lock the records while writing. In the role files, `scripts/` me
    4. *Stop or continue.* Stop when the generation limit is reached, or when a generation
       puts no new idea into the diverse top (`rank.py top` reports this per generation).
 5. **Check** (role: `roles/referee.md`). Referees who did not record the claims label them.
+   Only now, and only for a tested idea that no further test can decide, may a prover ask
+   for a formal proof in Lean (`roles/prover.md`); it earns the label proved.
 6. **Report** (role: `roles/writer.md`). The writer drafts the answer; `report.py` re-checks
    every label and builds the report around it, including a frontier of the strongest
    untested ideas.
@@ -70,8 +87,9 @@ To bound cost, the scripts refuse more than 60 ideas or 60 tests per folder (cha
 `GAUNTLET_MAX_IDEAS` and `GAUNTLET_MAX_TESTS`).
 
 If you can start subagents, give each one the role file and its task.
-Use a fast model for readers, ideators, provers and breakers, and your strongest model for
-the synthesizer, judges and referees. If you cannot, play the roles yourself, one at a time.
+Use a fast model for the high-volume roles (readers, translators, ideators, provers,
+breakers) and your strongest model for the few hard calls (decomposer, scouts, synthesizer,
+judges, referees). If you cannot, play the roles yourself, one at a time.
 
 Finish by telling the user the answer in two or three sentences with its labels, the most
 promising ideas, what was not checked, and the path to `report.md`.
@@ -83,7 +101,8 @@ promising ideas, what was not checked, and the path to `report.md`.
 3. Test results come from `run_test.py`. Its output outranks anyone's summary.
 4. Never soften a claim, loosen a pass condition or change seeds to make something pass.
    A refuted idea is a result.
-5. Say "not found in the sources read", never "new", "novel", "first" or "proved".
+5. Say "not found in the sources read", never "new", "novel" or "first"; say "proved" only
+   of an idea labelled proved.
 6. For medical, legal or financial questions, pass `--high-stakes` to `report.py`, rely on
    systematic reviews, guidelines or official sources for anything labelled established,
    and give no advice.
@@ -99,3 +118,7 @@ promising ideas, what was not checked, and the path to `report.md`.
 | History, humanities | Primary sources, archives, scholarship | Searching the documents; otherwise interpretation |
 
 Ideas no available test can settle stay untested, with the test that would settle them.
+
+The knowledge graph is shared between research folders ($GAUNTLET_STORE, default
+`~/.gauntlet`): `report.py` publishes this folder's questions, cards, bridges and outcomes
+there, and scouts in later problems read them.
