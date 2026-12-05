@@ -12,6 +12,7 @@ or failed, or say they are untested.
 
 Works with any agent that has a shell. Needs Python 3.10+.
 Optional: set `OPENALEX_API_KEY` (free) for wider literature search.
+Optional: install [Lean 4](https://lean-lang.org/install/) for machine-checked proofs.
 
 ## How it works
 
